@@ -78,6 +78,30 @@ describe("herdr-core's terminals as Herdr panes", () => {
     ])
   })
 
+  it("passes on the labels the app keeps crews and pins in, and nothing else", () => {
+    const found = snapshot([
+      terminal("t1", {
+        status: { state: "working", app: "claude-code" },
+        labels: {
+          "sth.role": "lead",
+          "sth.agent": "chief",
+          "sth.space": "chief",
+          "herdr.pinned": "1",
+          "herdr.seen": "40",
+          "sth.lead": " "
+        }
+      }),
+      terminal("t2", { status: { state: "idle", app: "claude-code" }, labels: { "sth.lead": "studio/chief/chief" } }),
+      terminal("t3", { status: { state: "idle", app: "claude-code" } })
+    ])
+
+    expect(found.panes.map((pane) => pane.labels)).toEqual([
+      { "sth.role": "lead", "sth.agent": "chief", "sth.space": "chief", "herdr.pinned": "1" },
+      { "sth.lead": "studio/chief/chief" },
+      undefined
+    ])
+  })
+
   it("leaves out finished terminals, and plain programs it can't place", () => {
     const found = snapshot([
       terminal("t1", { state: "finished", status: { state: "idle", app: "claude-code" } }),

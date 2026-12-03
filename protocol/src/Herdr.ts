@@ -113,9 +113,12 @@ export const Pane = Schema.Struct({
   source: Schema.optionalKey(SourceName),
   abilities: Schema.optionalKey(Schema.Array(Ability)),
   failure: Schema.optionalKey(Schema.String),
-  active: Schema.optionalKey(Schema.Finite)
+  active: Schema.optionalKey(Schema.Finite),
+  labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
 })
 export type Pane = typeof Pane.Type
+
+export const crewLabels: ReadonlyArray<string> = ["sth.role", "sth.lead", "sth.agent", "sth.space", "herdr.pinned"]
 
 export const Snapshot = Schema.Struct({
   herdrVersion: Schema.String,

@@ -1,5 +1,5 @@
 import { Array as Arr, Option, Schema } from "effect"
-import { PaneId, TabId, WorkspaceId } from "@sth-herdr/protocol/Herdr.ts"
+import { PaneId, TabId, WorkspaceId, crewLabels } from "@sth-herdr/protocol/Herdr.ts"
 import type { AgentStatus, Pane, Snapshot, Tab, Workspace } from "@sth-herdr/protocol/Herdr.ts"
 import { toJson } from "@sth-herdr/protocol/Json.ts"
 
@@ -89,6 +89,19 @@ const urgency: Readonly<Record<AgentStatus, number>> = {
 
 const present = (value: string | null | undefined): Option.Option<string> =>
   Option.filter(Option.fromNullishOr(value), (text) => text.trim() !== "")
+
+const crewOf = (terminal: CoreTerminal): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    crewLabels.flatMap((label) =>
+      Option.match(present(terminal.labels?.[label]), { onNone: () => [], onSome: (value) => [[label, value]] })
+    )
+  )
+
+const withCrew = (terminal: CoreTerminal): { readonly labels?: Readonly<Record<string, string>> } => {
+  const labels = crewOf(terminal)
+
+  return Object.keys(labels).length === 0 ? {} : { labels }
+}
 
 export const isClaudeReady = (terminal: CoreTerminal): boolean => {
   if (Option.isSome(asleepSession(terminal))) return false
@@ -210,7 +223,8 @@ const paneOf = (placed: Placed, sessionOf: SessionOf): Pane => ({
   status: statusOf(placed.terminal),
   cwd: Option.getOrElse(present(placed.terminal.cwd), () => ""),
   title: Option.orElse(present(placed.terminal.status?.title), () => present(placed.terminal.title)),
-  session: sessionFor(placed.terminal, sessionOf)
+  session: sessionFor(placed.terminal, sessionOf),
+  ...withCrew(placed.terminal)
 })
 
 const folderName = (folder: string | null | undefined): string =>

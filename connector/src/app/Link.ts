@@ -86,7 +86,7 @@ const session = Effect.fn("Link.session")(function* (settings: LinkSettings) {
 })
 
 const backoff = Schedule.exponential("1 second").pipe(
-  Schedule.modifyDelay(({ output }) => Effect.succeed(Duration.min(output, Duration.seconds(30))))
+  Schedule.modifyDelay(({ output }) => Effect.succeed(Duration.min(output, Duration.seconds(5))))
 )
 
 export const link = (settings: LinkSettings) =>

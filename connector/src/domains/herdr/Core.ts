@@ -68,6 +68,16 @@ const decodeThreadsArea = Schema.decodeUnknownOption(Schema.fromJsonString(Threa
 export const threadsOrderOf = (text: string): ReadonlyArray<string> =>
   Option.match(decodeThreadsArea(text), { onNone: () => [], onSome: (area) => area.order })
 
+const ThreadsLocal = Schema.Struct({ self: Schema.optionalKey(Schema.String) })
+
+const decodeThreadsLocal = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadsLocal))
+
+export const threadsSelfOf = (text: string): Option.Option<string> =>
+  Option.map(
+    Option.flatMap(decodeThreadsLocal(text), (local) => present(local.self)),
+    (self) => self.trim()
+  )
+
 export const orderLabel = "herdr.order"
 
 export const CoreError = Schema.Struct({

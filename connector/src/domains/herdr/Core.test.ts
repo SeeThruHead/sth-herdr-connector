@@ -17,6 +17,7 @@ import {
   runArgs,
   terminalOf,
   threadsOrderOf,
+  threadsSelfOf,
   unranked
 } from "./Core.ts"
 import type { CoreSpace, CoreTerminal } from "./Core.ts"
@@ -164,6 +165,9 @@ describe("herdr-core's terminals as Herdr panes", () => {
     expect(rootOfGit("\n")).toEqual(Option.none())
     expect(threadsOrderOf('{"sections":[],"order":["name:a","/b"]}')).toEqual(["name:a", "/b"])
     expect(threadsOrderOf("not json")).toEqual([])
+    expect(threadsSelfOf('{"self":" desk ","sleep":120}')).toEqual(Option.some("desk"))
+    expect(threadsSelfOf('{"self":"  "}')).toEqual(Option.none())
+    expect(threadsSelfOf('{"sleep":120}')).toEqual(Option.none())
   })
 
   it("leaves out finished terminals, and plain programs it can't place", () => {

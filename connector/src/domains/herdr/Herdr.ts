@@ -43,6 +43,7 @@ import {
   runArgs,
   terminalOf,
   threadsOrderOf,
+  threadsSelfOf,
   unranked
 } from "./Core.ts"
 import type { CoreSpace, CoreTerminal } from "./Core.ts"
@@ -333,12 +334,17 @@ export class Herdr extends Context.Service<
 
         const roots = yield* Cache.make({ lookup: gitRoot, capacity: 512, timeToLive: "10 minutes" })
 
-        const threadsOrder = fs
-          .readFileString(path.join(settings.home, ".config", "herdr-app", "threads", "home.json"))
-          .pipe(
-            Effect.map(threadsOrderOf),
-            Effect.orElseSucceed((): ReadonlyArray<string> => [])
-          )
+        const appHome = path.join(settings.home, ".config", "herdr-app")
+
+        const threadsOrder = fs.readFileString(path.join(appHome, "threads", "home.json")).pipe(
+          Effect.map(threadsOrderOf),
+          Effect.orElseSucceed((): ReadonlyArray<string> => [])
+        )
+
+        const threadsSelf = fs.readFileString(path.join(appHome, "data", "threads", "sections.json")).pipe(
+          Effect.map(threadsSelfOf),
+          Effect.orElseSucceed(() => Option.none<string>())
+        )
 
         const rootIn = (terminals: ReadonlyArray<CoreTerminal>) => (space: CoreSpace) =>
           Option.match(folderOf(space, terminals), {
@@ -377,7 +383,9 @@ export class Herdr extends Context.Service<
           const found = yield* Effect.forEach(claudePids(terminals), sessionOfPid, { concurrency: 4 })
           const sessions = new Map(found.flatMap(Option.toArray))
           const spaces = document.result.value?.spaces ?? []
-          const machine = Option.filter(Option.fromNullishOr(status.result.core?.name), (name) => name.trim() !== "")
+          const coreName = Option.filter(Option.fromNullishOr(status.result.core?.name), (name) => name.trim() !== "")
+          const self = yield* threadsSelf
+          const machine = Option.orElse(self, () => coreName)
           const ranking = yield* rankingOf(spaces, terminals, machine)
 
           return coreSnapshotOf({

@@ -1,4 +1,17 @@
-import { Context, Duration, Effect, FileSystem, Layer, Option, Path, Random, Schedule, Schema, Stream } from "effect"
+import {
+  Cache,
+  Context,
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Random,
+  Schedule,
+  Schema,
+  Stream
+} from "effect"
 import type { PlatformError } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { PaneId } from "@sth-herdr/protocol/Herdr.ts"
@@ -20,13 +33,19 @@ import {
   decodeClaudeSession,
   expandHome,
   firstLine,
+  folderOf,
   keysOfText,
   newPlace,
   paneIdOf,
+  rootArgs,
+  rootOfGit,
   rpcLine,
   runArgs,
-  terminalOf
+  terminalOf,
+  threadsOrderOf,
+  unranked
 } from "./Core.ts"
+import type { CoreSpace, CoreTerminal } from "./Core.ts"
 import { CreatedPane, HerdrError, RawSnapshot, snapshotOf } from "./Raw.ts"
 
 export class HerdrFailed extends Schema.TaggedError<HerdrFailed, { readonly brand: unique symbol }>()("HerdrFailed", {
@@ -297,6 +316,52 @@ export class Herdr extends Context.Service<
 
         const notRunning = new HerdrFailed({ command: "connect", reason: "The Herdr app's core isn't running." })
 
+        const gitRoot = (folder: string) =>
+          spawned({
+            command: "git",
+            binary: "git",
+            args: rootArgs(folder),
+            options: {},
+            timeout: "5 seconds",
+            failure: plainFailure,
+            refused: never
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.map(rootOfGit),
+            Effect.orElseSucceed(() => Option.none<string>())
+          )
+
+        const roots = yield* Cache.make({ lookup: gitRoot, capacity: 512, timeToLive: "10 minutes" })
+
+        const threadsOrder = fs
+          .readFileString(path.join(settings.home, ".config", "herdr-app", "threads", "home.json"))
+          .pipe(
+            Effect.map(threadsOrderOf),
+            Effect.orElseSucceed((): ReadonlyArray<string> => [])
+          )
+
+        const rootIn = (terminals: ReadonlyArray<CoreTerminal>) => (space: CoreSpace) =>
+          Option.match(folderOf(space, terminals), {
+            onNone: () => Effect.succeedNone,
+            onSome: (folder) =>
+              Effect.map(
+                Cache.get(roots, folder),
+                Option.map((root) => [space.id, root] as const)
+              )
+          })
+
+        const rankingOf = Effect.fnUntraced(function* (
+          spaces: ReadonlyArray<CoreSpace>,
+          terminals: ReadonlyArray<CoreTerminal>,
+          machine: Option.Option<string>
+        ) {
+          if (Option.isNone(machine)) return unranked
+          const order = yield* threadsOrder
+          const found = yield* Effect.forEach(spaces, rootIn(terminals), { concurrency: 4 })
+
+          return { machine, order, roots: new Map(found.flatMap(Option.toArray)) }
+        })
+
         const snapshot = Effect.gen(function* () {
           const running = yield* isRunning
           if (!running) return yield* notRunning
@@ -311,12 +376,16 @@ export class Herdr extends Context.Service<
           const terminals = list.result.terminals
           const found = yield* Effect.forEach(claudePids(terminals), sessionOfPid, { concurrency: 4 })
           const sessions = new Map(found.flatMap(Option.toArray))
+          const spaces = document.result.value?.spaces ?? []
+          const machine = Option.filter(Option.fromNullishOr(status.result.core?.name), (name) => name.trim() !== "")
+          const ranking = yield* rankingOf(spaces, terminals, machine)
 
           return coreSnapshotOf({
             version: status.result.version,
             terminals,
-            spaces: document.result.value?.spaces ?? [],
-            sessionOf: (pid) => Option.fromNullishOr(sessions.get(pid))
+            spaces,
+            sessionOf: (pid) => Option.fromNullishOr(sessions.get(pid)),
+            ranking
           })
         }).pipe(Effect.withSpan("Herdr.core.snapshot"))
 

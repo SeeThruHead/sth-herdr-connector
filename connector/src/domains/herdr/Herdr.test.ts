@@ -239,6 +239,13 @@ describe("talking to Herdr through its CLI", () => {
           ["wspB:pt5", "claude", "blocked", null],
           ["wcore:pt6", "pi", "unknown", null]
         ])
+        expect(snapshot.panes.map((pane) => pane.labels?.["herdr.order"])).toEqual([
+          undefined,
+          undefined,
+          undefined,
+          "1",
+          undefined
+        ])
       }).pipe(Effect.provide(coreWith("default")))
     )
 

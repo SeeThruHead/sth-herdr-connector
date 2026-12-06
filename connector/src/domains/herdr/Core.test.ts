@@ -7,13 +7,17 @@ import {
   decodeClaudeSession,
   expandHome,
   firstLine,
+  folderOf,
   isClaudeReady,
   keysOfText,
   mostUrgent,
   newPlace,
+  rootOfGit,
   rpcLine,
   runArgs,
-  terminalOf
+  terminalOf,
+  threadsOrderOf,
+  unranked
 } from "./Core.ts"
 import type { CoreSpace, CoreTerminal } from "./Core.ts"
 import { fromJson } from "@sth-herdr/protocol/Json.ts"
@@ -27,7 +31,7 @@ const terminal = (address: string, extra: Partial<CoreTerminal> = {}): CoreTermi
 const noSessions = () => Option.none<string>()
 
 const snapshot = (terminals: ReadonlyArray<CoreTerminal>, spaces: ReadonlyArray<CoreSpace> = []) =>
-  coreSnapshotOf({ version: "0.1.18", terminals, spaces, sessionOf: noSessions })
+  coreSnapshotOf({ version: "0.1.18", terminals, spaces, sessionOf: noSessions, ranking: unranked })
 
 describe("herdr-core's terminals as Herdr panes", () => {
   it("puts a terminal in the app's space and tab, by where its pane is or by its labels", () => {
@@ -102,6 +106,66 @@ describe("herdr-core's terminals as Herdr panes", () => {
     ])
   })
 
+  it("labels each pane with where its space sits in the app's saved order, by git root or by space name", () => {
+    const spaces: ReadonlyArray<CoreSpace> = [
+      {
+        id: "spA",
+        name: "web",
+        folder: "/code/web",
+        tabs: [{ id: "tbA", name: "", root: { content: { terminal: "t1" } } }]
+      },
+      {
+        id: "spB",
+        name: "chief",
+        folder: null,
+        tabs: [{ id: "tbB", name: "", root: { content: { terminal: "t2" } } }]
+      },
+      {
+        id: "spC",
+        name: "loose",
+        folder: "/code/loose",
+        tabs: [{ id: "tbC", name: "", root: { content: { terminal: "t3" } } }]
+      }
+    ]
+    const found = coreSnapshotOf({
+      version: "0.1.18",
+      terminals: [
+        terminal("t1", { status: { state: "idle", app: "claude-code" }, cwd: "/code/web/.worktrees/a" }),
+        terminal("t2", { status: { state: "idle", app: "claude-code" } }),
+        terminal("t3", { status: { state: "idle", app: "claude-code" } })
+      ],
+      spaces,
+      sessionOf: noSessions,
+      ranking: {
+        machine: Option.some("studio"),
+        order: ["other:name:web", "name:chief", "studio:/code/web"],
+        roots: new Map([["spA", "/code/web"]])
+      }
+    })
+
+    expect(found.panes.map((pane) => pane.labels?.["herdr.order"])).toEqual(["2", "1", undefined])
+  })
+
+  it("finds the folder the app groups a space by: its first pane's folder, else the space's own", () => {
+    const space: CoreSpace = {
+      id: "spA",
+      name: "web",
+      folder: "/code/web",
+      tabs: [
+        { id: "tbA", name: "", root: { children: [{ content: { terminal: "t1" } }, { content: { terminal: "t2" } }] } }
+      ]
+    }
+
+    expect(folderOf(space, [terminal("t2", { cwd: "/code/web/app" }), terminal("t1", { cwd: " " })])).toEqual(
+      Option.some("/code/web/app")
+    )
+    expect(folderOf(space, [])).toEqual(Option.some("/code/web"))
+    expect(rootOfGit("/code/web/.git\n")).toEqual(Option.some("/code/web"))
+    expect(rootOfGit("\n")).toEqual(Option.none())
+    expect(threadsOrderOf('{"sections":[],"order":["name:a","/b"]}')).toEqual(["name:a", "/b"])
+    expect(threadsOrderOf("not json")).toEqual([])
+  })
+
   it("leaves out finished terminals, and plain programs it can't place", () => {
     const found = snapshot([
       terminal("t1", { state: "finished", status: { state: "idle", app: "claude-code" } }),
@@ -122,7 +186,8 @@ describe("herdr-core's terminals as Herdr panes", () => {
         terminal("t2", { status: { state: "idle", app: "pi" }, foreground: { pid: 8 } })
       ],
       spaces: [],
-      sessionOf: (pid) => Option.some(`session-${pid}`)
+      sessionOf: (pid) => Option.some(`session-${pid}`),
+      ranking: unranked
     })
 
     expect(found.panes.map((pane) => Option.getOrNull(pane.session))).toEqual(["session-7", null])

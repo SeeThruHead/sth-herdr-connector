@@ -11,7 +11,7 @@ case "$1" in
     case "$line" in
       *terminal.list*) if [ "$session" = "garbled" ]; then echo 'nonsense'; else tr -d '\n' < "$here/core-terminals.json"; echo; fi ;;
       *doc.get*) if [ "$session" = "empty" ]; then echo '{"jsonrpc":"2.0","id":1,"result":{"version":0,"value":null}}'; else tr -d '\n' < "$here/core-doc.json"; echo; fi ;;
-      *server.status*) echo '{"jsonrpc":"2.0","id":1,"result":{"version":"0.1.18","live":3}}' ;;
+      *server.status*) echo '{"jsonrpc":"2.0","id":1,"result":{"version":"0.1.18","live":3,"core":{"id":"c1","name":"studio"}}}' ;;
     esac ;;
   read)
     case "$2" in

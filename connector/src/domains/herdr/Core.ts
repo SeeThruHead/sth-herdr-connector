@@ -56,7 +56,19 @@ export const AppDocument = Schema.Struct({
   })
 })
 
-export const ServerStatus = Schema.Struct({ version: Schema.String })
+export const ServerStatus = Schema.Struct({
+  version: Schema.String,
+  core: Schema.optionalKey(Schema.Struct({ name: Text }))
+})
+
+const ThreadsArea = Schema.Struct({ order: Schema.Array(Schema.String) })
+
+const decodeThreadsArea = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadsArea))
+
+export const threadsOrderOf = (text: string): ReadonlyArray<string> =>
+  Option.match(decodeThreadsArea(text), { onNone: () => [], onSome: (area) => area.order })
+
+export const orderLabel = "herdr.order"
 
 export const CoreError = Schema.Struct({
   error: Schema.Struct({ kind: Schema.String, message: Schema.String })
@@ -97,8 +109,14 @@ const crewOf = (terminal: CoreTerminal): Readonly<Record<string, string>> =>
     )
   )
 
-const withCrew = (terminal: CoreTerminal): { readonly labels?: Readonly<Record<string, string>> } => {
-  const labels = crewOf(terminal)
+const withLabels = (
+  terminal: CoreTerminal,
+  rank: Option.Option<number>
+): { readonly labels?: Readonly<Record<string, string>> } => {
+  const labels = {
+    ...crewOf(terminal),
+    ...Option.match(rank, { onNone: () => ({}), onSome: (at) => ({ [orderLabel]: String(at) }) })
+  }
 
   return Object.keys(labels).length === 0 ? {} : { labels }
 }
@@ -214,7 +232,7 @@ const sessionFor = (terminal: CoreTerminal, sessionOf: SessionOf): Option.Option
 
 type Placed = { readonly terminal: CoreTerminal; readonly place: Place }
 
-const paneOf = (placed: Placed, sessionOf: SessionOf): Pane => ({
+const paneOf = (placed: Placed, sessionOf: SessionOf, rank: Option.Option<number>): Pane => ({
   id: PaneId.make(paneIdOf(placed.place.space, placed.terminal.address)),
   workspace: WorkspaceId.make(workspaceIdOf(placed.place.space)),
   tab: TabId.make(tabIdOf(placed.place.space, placed.place.tab)),
@@ -224,7 +242,7 @@ const paneOf = (placed: Placed, sessionOf: SessionOf): Pane => ({
   cwd: Option.getOrElse(present(placed.terminal.cwd), () => ""),
   title: Option.orElse(present(placed.terminal.status?.title), () => present(placed.terminal.title)),
   session: sessionFor(placed.terminal, sessionOf),
-  ...withCrew(placed.terminal)
+  ...withLabels(placed.terminal, rank)
 })
 
 const folderName = (folder: string | null | undefined): string =>
@@ -279,11 +297,67 @@ const tabsOf = (spaces: ReadonlyArray<CoreSpace>, panes: ReadonlyArray<Pane>): R
   }))
 }
 
+export const folderOf = (space: CoreSpace, terminals: ReadonlyArray<CoreTerminal>): Option.Option<string> => {
+  const inside = space.tabs.flatMap((tab) => terminalsIn(tab.root))
+  const cwd = inside.flatMap((address) =>
+    terminals
+      .filter((terminal) => terminal.address === address)
+      .flatMap((terminal) => Option.toArray(present(terminal.cwd)))
+  )
+
+  return Option.orElse(Arr.head(cwd), () => present(space.folder))
+}
+
+export type Ranking = {
+  readonly machine: Option.Option<string>
+  readonly order: ReadonlyArray<string>
+  readonly roots: ReadonlyMap<string, string>
+}
+
+export const rootArgs = (folder: string): ReadonlyArray<string> => [
+  "-C",
+  folder,
+  "rev-parse",
+  "--path-format=absolute",
+  "--git-common-dir"
+]
+
+export const rootOfGit = (stdout: string): Option.Option<string> => present(stdout.trim().replace(/\/\.git\/?$/, ""))
+
+export const unranked: Ranking = { machine: Option.none(), order: [], roots: new Map() }
+
+const ownedKey = (machine: string, key: string): string =>
+  key.startsWith("/") || key.startsWith("name:") ? `${machine}:${key}` : key
+
+const groupOf = (ranking: Ranking, machine: string, space: CoreSpace): string =>
+  Option.match(Option.fromNullishOr(ranking.roots.get(space.id)), {
+    onNone: () => `${machine}:name:${space.name ?? ""}`,
+    onSome: (root) => `${machine}:${root}`
+  })
+
+const rankOf = (ranking: Ranking, machine: string, space: CoreSpace): Option.Option<number> => {
+  const at = ranking.order.map((key) => ownedKey(machine, key)).indexOf(groupOf(ranking, machine, space))
+
+  return at === -1 ? Option.none() : Option.some(at)
+}
+
+const ranksOf = (ranking: Ranking, spaces: ReadonlyArray<CoreSpace>): ReadonlyMap<string, number> =>
+  Option.match(ranking.machine, {
+    onNone: () => new Map(),
+    onSome: (machine) =>
+      new Map(
+        spaces.flatMap((space) =>
+          Option.toArray(Option.map(rankOf(ranking, machine, space), (at) => [space.id, at] as const))
+        )
+      )
+  })
+
 export type CoreView = {
   readonly version: string
   readonly terminals: ReadonlyArray<CoreTerminal>
   readonly spaces: ReadonlyArray<CoreSpace>
   readonly sessionOf: SessionOf
+  readonly ranking: Ranking
 }
 
 export const coreSnapshotOf = (view: CoreView): Snapshot => {
@@ -291,7 +365,8 @@ export const coreSnapshotOf = (view: CoreView): Snapshot => {
   const placed = live.flatMap((terminal) =>
     Option.toArray(Option.map(placeOf(view.spaces, terminal), (place) => ({ terminal, place })))
   )
-  const panes = placed.map((found) => paneOf(found, view.sessionOf))
+  const ranks = ranksOf(view.ranking, view.spaces)
+  const panes = placed.map((found) => paneOf(found, view.sessionOf, Option.fromNullishOr(ranks.get(found.place.space))))
 
   return {
     herdrVersion: view.version,
